@@ -37,7 +37,7 @@ Then open the **Hub** tab and say **"set up my projects"**. It writes a brief fo
 
 ## Tips
 
-- A project's **Chats** can be sorted into groups. Click the circle next to a chat or a group when you're finished with it: it moves out of the way, and a new message brings it back.
+- A project's **Chats** can be sorted into groups. Click the circle next to a chat or a group when you're finished with it: it moves out of the way, and a new message brings it back. Drag groups and chats to put them in your own order, or drop a chat on another group to move it there.
 - Hover a project for a **new session** or a **terminal** there.
 - **⌘K** searches projects.
 - **⌘B** hides or shows the sidebar.

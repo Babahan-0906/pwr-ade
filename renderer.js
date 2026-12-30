@@ -54,7 +54,7 @@ const KO = {
   'New chat in this group': '이 그룹에 새 채팅', 'Mark as done': '완료로 표시', 'Mark as ongoing': '진행 중으로 표시', 'Reopen with its group': '그룹과 함께 다시 열기',
   'Mark group as done': '그룹을 완료로 표시', 'Mark group as ongoing': '그룹을 진행 중으로 표시', 'Mark all as done': '모두 완료로 표시',
   'Rename group': '그룹 이름 바꾸기', 'Remove group': '그룹 삭제', 'Move to group': '그룹으로 이동', 'Undo': '실행 취소',
-  'Chat marked as done': '채팅을 완료로 표시했습니다', 'Chat moved to Done': '채팅을 완료로 옮겼습니다', 'Group moved to Done': '그룹을 완료로 옮겼습니다', 'Chats moved to Done': '채팅을 완료로 옮겼습니다', 'Group removed': '그룹을 삭제했습니다',
+  'Chat marked as done': '채팅을 완료로 표시했습니다', 'Chat moved to Done': '채팅을 완료로 옮겼습니다', 'Group moved to Done': '그룹을 완료로 옮겼습니다', 'Chats moved to Done': '채팅을 완료로 옮겼습니다', 'Group removed': '그룹을 삭제했습니다', 'Chat moved': '채팅을 옮겼습니다',
   'Show {n} more': '{n}개 더 보기', '{n} done': '완료 {n}개', '{n} chats': '채팅 {n}개', '1 chat': '채팅 1개', 'No chats yet': '아직 채팅이 없습니다',
   'now': '지금', '{n}m': '{n}분', '{n}h': '{n}시간', '{n}d': '{n}일', '{n}w': '{n}주',
   'Empty folder': '빈 폴더', 'No projects in {dir}': '{dir}에 프로젝트가 없습니다', 'Open in Finder': 'Finder에서 열기', 'Set a run command': '실행 명령 설정',
@@ -1601,6 +1601,8 @@ function makeChatView(body, name, dir) {
   let list = null // saved chats, null until first read
   const full = new Set() // groups showing all their chats
   let naming = null // inline name field, kept across repaints
+  let drag = null // { group } or { chat } being dragged
+  let spot = null // where it would land: { el, mark, drop }
 
   const view = { shown: null, load, paint, nameGroup }
 
@@ -1662,6 +1664,60 @@ function makeChatView(body, name, dir) {
     inp.select()
   }
 
+  // ---------- drag groups into order, and chats within or between groups
+  function setSpot(to) {
+    spot?.el.classList.remove(spot.mark)
+    spot = to
+    spot?.el.classList.add(spot.mark)
+  }
+  function endDrag() { drag = null; setSpot(null); paint() }
+  function draggable(el, what, dim = el) {
+    el.draggable = true
+    el.ondragstart = e => {
+      drag = what
+      closeMenu()
+      dim.classList.add('dragging')
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData('application/x-chat', '') // not text: an editor tab would insert that
+    }
+    el.ondragend = () => { if (drag) endDrag() }
+  }
+  // the first of `els` whose middle is below the cursor
+  const below = (els, y) => els.find(el => { const r = el.getBoundingClientRect(); return y < r.top + r.height / 2 })
+  function groupSpot(e) {
+    const boxes = [...body.querySelectorAll('.chatgroup.open')].filter(el => el.dataset.group && el.dataset.group !== drag.group)
+    if (!boxes.length) return null
+    const next = below(boxes, e.clientY)
+    return { el: next || boxes.at(-1), mark: next ? 'dropabove' : 'dropbelow', drop: () => edit(p => chats.moveGroup(p, drag.group, next?.dataset.group)) }
+  }
+  function chatSpot(e) {
+    const box = e.target.closest('.chatgroup.open'), id = drag.chat
+    if (!box) return null
+    const to = box.dataset.group || null, head = box.querySelector('.chat.group')
+    const rows = [...box.querySelectorAll('.chat[data-chat]')].filter(el => el.dataset.chat !== id)
+    if (!rows.length || head?.contains(e.target)) {
+      return box.ids.includes(id) ? null : { el: head || box, mark: 'dropinto', drop: () => edit(p => chats.moveChat(p, id, to), 'Chat moved') }
+    }
+    const next = below(rows, e.clientY), el = next || rows.at(-1)
+    const ids = box.ids.filter(x => x !== id)
+    ids.splice(ids.indexOf(el.dataset.chat) + (next ? 0 : 1), 0, id)
+    if (ids.join() === box.ids.join()) return null
+    return { el, mark: next ? 'dropabove' : 'dropbelow', drop: () => edit(p => chats.placeChat(p, id, to, ids), 'Chat moved') }
+  }
+  body.addEventListener('dragover', e => {
+    if (!drag) return
+    setSpot(drag.group ? groupSpot(e) : chatSpot(e))
+    if (spot) { e.preventDefault(); e.dataTransfer.dropEffect = 'move' }
+  })
+  body.addEventListener('dragleave', e => { if (!body.contains(e.relatedTarget)) setSpot(null) })
+  body.addEventListener('drop', e => {
+    if (!drag || !spot) return
+    e.preventDefault()
+    const { drop } = spot
+    drop()
+    endDrag()
+  })
+
   // circle + label + right-hand note + ⋯, shared by chats and groups
   function row(cls, { icon, done, status, tip, onTick, label, chev, note, onClick, menu }) {
     const el = document.createElement('div')
@@ -1687,7 +1743,7 @@ function makeChatView(body, name, dir) {
   }
 
   function paint() {
-    if (!list || naming) return // the field's blur repaints
+    if (!list || naming || drag) return // the field's blur and the end of the drag repaint
     view.shown = focusedChat()
     const p = chats.loadProject(CHATS_FILE, dir)
     const live = new Map(liveTabs().map(([, t]) => [t.chat, t]))
@@ -1701,7 +1757,7 @@ function makeChatView(body, name, dir) {
       const g = chats.groupOf(p, c.id)
       const tick = () => edit(q => chats.setChatDone(q, c.id, !done), done ? null : g ? 'Chat marked as done' : 'Chat moved to Done')
       const tip = tr(g?.done ? 'Reopen with its group' : done ? 'Mark as ongoing' : 'Mark as done')
-      return row((lone ? 'lone' : '') + (c.id === view.shown ? ' on' : ''), {
+      const el = row((lone ? 'lone' : '') + (c.id === view.shown ? ' on' : ''), {
         done, status: live.get(c.id)?.status, tip, onTick: tick, label: c.title, note: ago(c.when), onClick: () => openChatRow(c),
         menu: () => [
           ['circle-check', tip, tick], '-', tr('Move to group'),
@@ -1710,6 +1766,8 @@ function makeChatView(body, name, dir) {
           ['folder-plus', tr('New group…'), () => nameGroup(null, (q, to) => chats.moveChat(q, c.id, to))]
         ]
       })
+      if (!done) { el.dataset.chat = c.id; draggable(el, { chat: c.id }) }
+      return el
     }
     const group = g => { // g.name null: chats in no group
       const key = dir + '\n' + (g.name ?? '') + (g.done ? '\ndone' : ''), open = folds.has(key) === !!g.done
@@ -1737,15 +1795,21 @@ function makeChatView(body, name, dir) {
         ]
       })
       el.dataset.group = g.name ?? ''
-      body.append(el)
+      const box = document.createElement('div')
+      box.className = 'chatgroup' + (g.done ? '' : ' open')
+      box.dataset.group = g.name ?? ''
+      box.ids = g.chats.map(c => c.id)
+      if (!g.done && g.name != null) draggable(el, { group: g.name }, box)
+      box.append(el)
+      body.append(box)
       if (!open) return
       const cut = full.has(key) || g.chats.length <= CHATS_MAX + 1 ? g.chats : g.chats.slice(0, CHATS_MAX)
-      body.append(...cut.map(c => chatRow(c, !!g.done)))
-      if (cut.length < g.chats.length) body.append(quiet(tr('Show {n} more', { n: g.chats.length - cut.length }), () => { full.add(key); paint() }))
+      box.append(...cut.map(c => chatRow(c, !!g.done)))
+      if (cut.length < g.chats.length) box.append(quiet(tr('Show {n} more', { n: g.chats.length - cut.length }), () => { full.add(key); paint() }))
       if (!g.ticked?.length) return
       const tkey = key + '\nticked'
-      body.append(quiet(tr('{n} done', { n: g.ticked.length }), () => { flipFold(tkey); paint() }, folds.has(tkey)))
-      if (folds.has(tkey)) body.append(...g.ticked.map(c => chatRow(c, true)))
+      box.append(quiet(tr('{n} done', { n: g.ticked.length }), () => { flipFold(tkey); paint() }, folds.has(tkey)))
+      if (folds.has(tkey)) box.append(...g.ticked.map(c => chatRow(c, true)))
     }
 
     v.open.forEach(group)

@@ -77,6 +77,27 @@ C.removeGroup(p, 'Fixes')
 v = C.arrange(p, list)
 assert.deepStrictEqual([titles(v.loose), v.looseDone.length], [['Long'], 3])
 
+// order by hand: groups, and chats within one; a chat not placed yet goes on top
+p = C.loadProject(file, '/order')
+for (const n of ['A', 'B', 'C']) C.nameGroup(p, n)
+const names = () => C.arrange(p, list).open.map(g => g.name).join('')
+C.moveGroup(p, 'C', 'A')
+assert.strictEqual(names(), 'CAB')
+C.moveGroup(p, 'C')
+assert.strictEqual(names(), 'ABC')
+const inA = () => titles(C.arrange(p, list).open[0].chats)
+C.moveChat(p, uid(1), 'A')
+C.placeChat(p, uid(2), 'A', [uid(2), uid(1)])
+assert.deepStrictEqual(inA(), ['Theirs', 'Mine'])
+C.moveChat(p, uid(6), 'A')
+assert.deepStrictEqual(inA(), ['Long', 'Theirs', 'Mine'])
+C.placeChat(p, uid(6), null, [uid(6)])
+C.removeGroup(p, 'A') // back to latest first
+C.moveChat(p, uid(6), 'B')
+C.moveChat(p, uid(6), null)
+assert.deepStrictEqual(titles(C.arrange(p, list).loose), ['Mine', 'Long', 'Theirs'])
+p = C.loadProject(file, dir)
+
 // store: other projects survive a save, a broken file is kept aside
 C.saveProject(file, '/other', { since: 1, groups: [], chats: {} })
 C.saveProject(file, dir, p)

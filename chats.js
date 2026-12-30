@@ -1,7 +1,7 @@
 // Claude Code's saved chats for a project folder, and the groups and done marks the sidebar keeps
 // on top of them in chats.json:
-//   { "<project dir>": { since, groups: [{ name, done }], chats: { "<session id>": { group, done } } } }
-// `done` is the time it was marked, false when reopened. Plain node (no electron) so test-chats.js can run it.
+//   { "<project dir>": { since, groups: [{ name, done }], chats: { "<session id>": { group, done, pos } } } }
+// `done` is the time it was marked, false when reopened; `pos` the place it was dragged to in its group. Plain node (no electron) so test-chats.js can run it.
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
@@ -115,17 +115,20 @@ function reopenActive(p, chats) {
   return changed
 }
 
+// chats never placed by hand come first, so a new one shows up on top
+const placed = (p, chats) => chats.toSorted((a, b) => (p.chats[a.id]?.pos ?? -1) - (p.chats[b.id]?.pos ?? -1))
+
 // what the sidebar shows: { open: [group], done: [group], loose, looseDone }, group = { name, chats, ticked }.
 // A done group lists all its chats in `chats`; an open one keeps its finished ones apart in `ticked`.
 function arrange(p, chats) {
   const groups = p.groups.map(g => {
     const mine = chats.filter(c => groupOf(p, c.id) === g)
-    return { name: g.name, done: !!g.done, chats: g.done ? mine : mine.filter(c => !isTicked(p, c)), ticked: g.done ? [] : mine.filter(c => isTicked(p, c)) }
+    return { name: g.name, done: !!g.done, chats: g.done ? mine : placed(p, mine.filter(c => !isTicked(p, c))), ticked: g.done ? [] : mine.filter(c => isTicked(p, c)) }
   })
   const loose = chats.filter(c => !groupOf(p, c.id))
   return {
     open: groups.filter(g => !g.done), done: groups.filter(g => g.done),
-    loose: loose.filter(c => !isTicked(p, c)), looseDone: loose.filter(c => isTicked(p, c))
+    loose: placed(p, loose.filter(c => !isTicked(p, c))), looseDone: loose.filter(c => isTicked(p, c))
   }
 }
 
@@ -136,7 +139,23 @@ function setChatDone(p, id, done) {
   entry(p, id).done = done ? Date.now() : false
 }
 const setGroupDone = (p, name, done) => { p.groups.find(g => g.name === name).done = done ? Date.now() : false }
-const moveChat = (p, id, name) => { entry(p, id).group = name || undefined }
+function moveChat(p, id, name) {
+  const e = entry(p, id)
+  if (e.group !== (name || undefined)) delete e.pos
+  e.group = name || undefined
+}
+// moves a chat to a group and fixes that group's order to `ids`
+function placeChat(p, id, name, ids) {
+  moveChat(p, id, name)
+  ids.forEach((x, i) => { entry(p, x).pos = i })
+}
+// puts a group right before another one, or last
+function moveGroup(p, name, before = null) {
+  const g = p.groups.find(x => x.name === name), rest = p.groups.filter(x => x !== g)
+  const i = rest.findIndex(x => x.name === before)
+  rest.splice(i < 0 ? rest.length : i, 0, g)
+  p.groups = rest
+}
 // adds a group, or renames `old`; false if the name is empty or taken
 function nameGroup(p, name, old = null) {
   name = name.trim()
@@ -150,7 +169,7 @@ function nameGroup(p, name, old = null) {
 function removeGroup(p, name) {
   const g = p.groups.find(x => x.name === name)
   p.groups = p.groups.filter(x => x !== g)
-  for (const e of Object.values(p.chats)) if (e.group === name) { delete e.group; if (g.done) e.done ||= g.done }
+  for (const e of Object.values(p.chats)) if (e.group === name) { delete e.group; delete e.pos; if (g.done) e.done ||= g.done }
 }
 
-module.exports = { UUID, chatDir, listChats, isStored, loadProject, saveProject, reopenActive, arrange, isTicked, groupOf, setChatDone, setGroupDone, moveChat, nameGroup, removeGroup }
+module.exports = { UUID, chatDir, listChats, isStored, loadProject, saveProject, reopenActive, arrange, isTicked, groupOf, setChatDone, setGroupDone, moveChat, placeChat, moveGroup, nameGroup, removeGroup }
